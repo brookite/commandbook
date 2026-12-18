@@ -9,9 +9,10 @@ from commandbook.connectors.session import PtySession
 class ConnectionManager:
     """Own the selected connector and at most one PTY session."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, interactive: bool = True) -> None:
         self.connector: ResolvedConnector | None = None
         self._session: PtySession | None = None
+        self._interactive = interactive
 
     @property
     def connected(self) -> bool:
@@ -31,7 +32,7 @@ class ConnectionManager:
         if self.connector is None:
             raise RuntimeError("No connector selected")
         if self._session is None:
-            self._session = PtySession(self.connector)
+            self._session = PtySession(self.connector, interactive=self._interactive)
         elif self.connector.persistent and not self._session.alive:
             raise ConnectorError("Persistent connector is no longer running; reconnect with Ctrl+S")
         try:
@@ -45,7 +46,7 @@ class ConnectionManager:
         if self.connector is None:
             raise RuntimeError("No connector selected")
         if self._session is None:
-            self._session = PtySession(self.connector)
+            self._session = PtySession(self.connector, interactive=self._interactive)
         try:
             return self._session.run(command, cwd=cwd)
         finally:

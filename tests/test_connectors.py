@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 import shutil
+from types import SimpleNamespace
 
 import pytest
 
 from commandbook.config.models import Connector
+from commandbook.connectors import session
 from commandbook.connectors.detector import shell_from_probe
 from commandbook.connectors.manager import ConnectionManager
 from commandbook.connectors.models import ConnectorError, ConnectorKind
@@ -67,6 +69,15 @@ def test_probe_shell_normalization():
     assert shell_from_probe("-bash").name == "bash"
     assert shell_from_probe("/bin/zsh").dialect == "posix"
     assert shell_from_probe("unknown") is None
+
+
+@pytest.mark.parametrize("match", [0, 1])
+def test_noninteractive_connector_rejects_authentication_prompts(monkeypatch, match):
+    monkeypatch.setattr(session, "pexpect", SimpleNamespace(EOF=object(), TIMEOUT=object()))
+    child = SimpleNamespace(before="", expect=lambda *_args, **_kwargs: match)
+    connector = parse_connector_command("ssh host")
+    with pytest.raises(ConnectorError, match="requires interactive"):
+        session.PtySession(connector, interactive=False)._wait_until_ready(child)
 
 
 @pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="POSIX bash required")

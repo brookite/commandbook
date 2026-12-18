@@ -26,10 +26,25 @@ from commandbook.placeholders.types import is_known_type
 
 _SHELL_KEYS = frozenset(VALID_TEMPLATE_SHELLS) | {"default"}
 _YAML_SUFFIXES = frozenset({".yaml", ".yml"})
+_DEFAULT_CONFIG_NAMES = ("commandbook.yaml", "commandbook.yml", "commandbook.toml")
 
 
 class ConfigError(ValueError):
     """The config is invalid: a TOML syntax error or a schema violation."""
+
+
+def default_config_paths() -> list[Path]:
+    """Project-local config paths, followed by those in the home directory."""
+    return [
+        directory / name
+        for directory in (Path.cwd(), Path.home())
+        for name in _DEFAULT_CONFIG_NAMES
+    ]
+
+
+def default_config_path() -> Path | None:
+    """Return the first existing default config location, or ``None``."""
+    return next((path for path in default_config_paths() if path.is_file()), None)
 
 
 def load_config(path: str | Path) -> Config:
@@ -258,6 +273,7 @@ def _parse_placeholders(raw: Any, *, cmd_id: str) -> list[Placeholder]:
 
     placeholders: list[Placeholder] = []
     seen: set[str] = set()
+    optional_positional = False
     for index, item in enumerate(raw):
         where = f"command {cmd_id!r}, placeholder #{index}"
         if not isinstance(item, dict):
@@ -282,8 +298,19 @@ def _parse_placeholders(raw: Any, *, cmd_id: str) -> list[Placeholder]:
             raise ConfigError(f"placeholder {name!r}: the 'regex' type needs a 'pattern'")
 
         optional = bool(item.get("optional", False))
+        positional = item.get("positional", False)
+        if not isinstance(positional, bool):
+            raise ConfigError(f"{where}: 'positional' must be true or false")
         if p_type == "checkbox":
             optional = True  # a checkbox is always optional (it only carries optionality)
+            if positional:
+                raise ConfigError(f"{where}: a checkbox must be a named CLI flag")
+        default = _opt_str(item.get("default"))
+        if positional:
+            if optional or default is not None:
+                optional_positional = True
+            elif optional_positional:
+                raise ConfigError(f"{where}: required positional arguments must come first")
 
         quote_style = _opt_str(item.get("quote_style")) or "auto"
         if quote_style not in QUOTE_STYLES:
@@ -304,10 +331,11 @@ def _parse_placeholders(raw: Any, *, cmd_id: str) -> list[Placeholder]:
                 description=_opt_str(item.get("description")) or "",
                 optional=optional,
                 pattern=pattern,
-                default=_opt_str(item.get("default")),
+                default=default,
                 escape=escape,
                 quote_style=quote_style,
                 strip_quotes=bool(item.get("strip_quotes", False)),
+                positional=positional,
             )
         )
     return placeholders

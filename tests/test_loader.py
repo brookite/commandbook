@@ -26,6 +26,7 @@ def test_load_example_config():
     build = commands["docker-build"]
     df = build.placeholder("dockerfile")
     assert df is not None and df.optional and df.type == "file"
+    assert not df.positional
     assert build.tags == ["build", "image"]
     assert build.description == "Build a Docker image from a context directory"
     assert config.groups[0].tags == ["containers", "devops"]
@@ -118,6 +119,23 @@ def test_command_nocache_rejects_non_boolean_values():
     data = _single_command({"id": "bad", "name": "Bad", "template": "x", "nocache": "true"})
 
     with pytest.raises(ConfigError, match="nocache.*true or false"):
+        parse_config(data)
+
+
+@pytest.mark.parametrize(
+    "placeholders",
+    [
+        [{"name": "a", "type": "string", "positional": "true"}],
+        [{"name": "a", "type": "checkbox", "positional": True}],
+        [
+            {"name": "a", "type": "string", "positional": True, "optional": True},
+            {"name": "b", "type": "string", "positional": True},
+        ],
+    ],
+)
+def test_invalid_positional_configuration(placeholders):
+    data = _single_command({"id": "c", "name": "C", "template": "x", "placeholders": placeholders})
+    with pytest.raises(ConfigError, match="positional|named CLI flag"):
         parse_config(data)
 
 

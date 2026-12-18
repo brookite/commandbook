@@ -31,8 +31,9 @@ except ImportError:  # pragma: no cover - exercised on unsupported platforms
 class PtySession:
     """One interactive shell process owned by a connector."""
 
-    def __init__(self, connector: ResolvedConnector) -> None:
+    def __init__(self, connector: ResolvedConnector, *, interactive: bool = True) -> None:
         self.connector = connector
+        self._interactive = interactive
         self.shell: DetectedShell | None = None
         self._child: object | None = None
 
@@ -80,8 +81,7 @@ class PtySession:
             argv.extend(_interactive_shell_args(shell, docker=False))
         return argv
 
-    @staticmethod
-    def _wait_until_ready(child: object) -> None:
+    def _wait_until_ready(self, child: object) -> None:
         assert pexpect is not None
         patterns = [
             r"(?i)are you sure you want to continue connecting.*\?",
@@ -97,9 +97,13 @@ class PtySession:
                 sys.stdout.write(before)
                 sys.stdout.flush()
             if matched == 0:
+                if not self._interactive:
+                    raise ConnectorError("Remote host key requires interactive confirmation")
                 answer = input("Accept remote host key? [yes/no] ").strip() or "no"
                 child.sendline(answer)  # type: ignore[union-attr]
             elif matched == 1:
+                if not self._interactive:
+                    raise ConnectorError("Connector requires interactive authentication")
                 child.sendline(getpass.getpass("Password/passphrase: "))  # type: ignore[union-attr]
             elif matched == 2:
                 return

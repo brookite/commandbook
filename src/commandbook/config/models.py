@@ -49,6 +49,8 @@ class Placeholder:
     """Quote style when escaping: `auto` (minimal), `single`, or `double`."""
     strip_quotes: bool = False
     """Strip one layer of surrounding quotes from the entered value first."""
+    positional: bool = False
+    """Accept this placeholder as a positional CLI argument."""
 
 
 @dataclass(slots=True)

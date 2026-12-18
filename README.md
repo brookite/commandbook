@@ -39,6 +39,52 @@ Without `--config`, each directory is searched in this order:
 
 The first file found wins. TOML remains supported for backward compatibility.
 
+### Direct CLI execution
+
+Use `run` to execute a configured command by its ID:
+
+```sh
+commandbook --config examples/commandbook.yaml run --available
+commandbook --config examples/commandbook.yaml run docker-build --help
+commandbook --config examples/commandbook.yaml run docker-build --tag my-image --context .
+commandbook --connect production run git-log --limit 10
+commandbook run --no-interactive git-log --limit 10
+```
+
+Command-specific help is generated from the configuration, including the command
+description, placeholder types, defaults, and required arguments. `--available`
+lists command IDs with their descriptions (or names when no description is set).
+
+Placeholders are named options by default, using their exact names as `--name VALUE`.
+Checkboxes accept `--name` and `--no-name`. The option `--help` is reserved for
+command help; a placeholder named `help` is exposed as `--param-help`.
+Set `positional: true` to accept a value without an option name:
+
+```yaml
+placeholders:
+  - name: tag
+    type: string
+    positional: true
+  - name: context
+    type: directory
+    default: .
+```
+
+With this configuration, `commandbook run docker-build my-image --context .`
+passes `my-image` to `tag`. Positional placeholders follow declaration order;
+required positionals must precede optional positionals and those with defaults.
+Use `--` before positional values beginning with `-`, or `--name=VALUE` for named
+values beginning with `-`. Commandbook options such as `--config` and `--connect`
+precede `run`; `--no-interactive` precedes the command ID.
+
+CLI execution uses configured defaults, validates supplied values, and returns the
+command's exit code. High-severity commands require confirmation unless
+`--no-interactive` is set. This option also disables Commandbook's connector
+authentication and host-key prompts; connections requiring them fail with an error.
+The executed command can still read terminal input. CLI execution uses no form cache.
+Each connected CLI invocation closes its connection on completion, including aliases
+configured as persistent.
+
 ## Configuration
 
 A minimal YAML configuration:
@@ -102,6 +148,7 @@ reference.
 | `label` | no | Form label; defaults to `name`. |
 | `description` | no | Hint shown below the field. |
 | `optional` | no | Allow an empty value; defaults to `false`. |
+| `positional` | no | Accept a positional CLI argument; defaults to `false`. Checkboxes use named flags. |
 | `pattern` | for `regex` | Full-match regular expression. |
 | `default` | no | Pre-filled value. |
 | `escape` | no | Shell-escape before substitution; defaults to `true`. |

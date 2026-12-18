@@ -17,7 +17,8 @@ from textual.widgets.option_list import Option
 from commandbook.cache import DEFAULT_CACHE_PATH, FormValueCache
 from commandbook.commands.builder import RenderSpec, build_command
 from commandbook.commands.registry import CommandEntry, CommandRegistry
-from commandbook.config.loader import ConfigError, load_config
+from commandbook.config.loader import ConfigError, default_config_path, load_config
+from commandbook.config.loader import default_config_paths as default_config_paths
 from commandbook.config.models import Connector, Group
 from commandbook.connectors import (
     ConnectionManager,
@@ -32,28 +33,6 @@ from commandbook.tui.screens.connector_picker import ConnectorPickerScreen, Conn
 from commandbook.tui.screens.high_severity_confirm import HighSeverityConfirmScreen
 from commandbook.tui.screens.placeholder_form import FormSubmission, PlaceholderFormScreen
 from commandbook.variables.store import VariableStore
-
-_DEFAULT_CONFIG_NAMES = ("commandbook.yaml", "commandbook.yml", "commandbook.toml")
-
-
-def default_config_paths() -> list[Path]:
-    """Config locations searched when no ``--config`` is given, in priority order.
-
-    A project-local file takes precedence over the one in the home directory.
-    """
-    return [
-        directory / name
-        for directory in (Path.cwd(), Path.home())
-        for name in _DEFAULT_CONFIG_NAMES
-    ]
-
-
-def default_config_path() -> Path | None:
-    """Return the first existing default config location, or ``None``."""
-    for candidate in default_config_paths():
-        if candidate.is_file():
-            return candidate
-    return None
 
 
 class _NavOptionList(OptionList):
