@@ -19,6 +19,7 @@ from commandbook.config.models import (
     Connector,
     Group,
     Placeholder,
+    PlaybookStep,
     Settings,
     VarGroup,
 )
@@ -87,6 +88,7 @@ def parse_config(data: dict[str, Any]) -> Config:
         connectors=connectors,
     )
     _validate_cross_references(config)
+    _parse_playbooks(data.get("playbooks", []), config)
     return config
 
 
@@ -230,6 +232,87 @@ def _parse_commands(raw: Any, *, group_name: str) -> list[Command]:
         _validate_command_refs(command)
         commands.append(command)
     return commands
+
+
+def _parse_playbooks(raw: Any, config: Config) -> None:
+    if raw is None:
+        return
+    if not isinstance(raw, list):
+        raise ConfigError("'playbooks' must be an array of tables")
+    if not raw:
+        return
+    registered = {command.id: (group, command) for group, command in config.iter_commands()}
+    seen = set(registered)
+    group = Group(name="Playbooks")
+    for index, item in enumerate(raw):
+        where = f"playbooks[{index}]"
+        if not isinstance(item, dict) or not item.get("id") or not item.get("name"):
+            raise ConfigError(f"{where}: 'id' and 'name' are required")
+        playbook_id = str(item["id"])
+        if playbook_id in seen:
+            raise ConfigError(f"Duplicate command id: {playbook_id!r}")
+        seen.add(playbook_id)
+        where = f"playbook {playbook_id!r}"
+        placeholders = _parse_placeholders(item.get("placeholders", []), cmd_id=playbook_id)
+        names = {ph.name for ph in placeholders}
+        severity = _opt_str(item.get("severity")) or "none"
+        if severity not in SEVERITIES:
+            raise ConfigError(f"{where}: invalid severity {severity!r}")
+        nocache = item.get("nocache", False)
+        if not isinstance(nocache, bool):
+            raise ConfigError(f"{where}: 'nocache' must be true or false")
+        raw_steps = item.get("steps")
+        if not isinstance(raw_steps, list) or not raw_steps:
+            raise ConfigError(f"{where}: 'steps' must be a non-empty array of tables")
+        steps = []
+        for number, raw_step in enumerate(raw_steps, 1):
+            step_where = f"{where}, step {number}"
+            if not isinstance(raw_step, dict) or not isinstance(raw_step.get("command"), str):
+                raise ConfigError(f"{step_where}: a 'command' ID is required")
+            target_id = raw_step["command"]
+            if target_id not in registered:
+                raise ConfigError(f"{step_where}: unknown shell command {target_id!r}")
+            target_group, target = registered[target_id]
+            bindings = raw_step.get("values", {})
+            if not isinstance(bindings, dict):
+                raise ConfigError(f"{step_where}: 'values' must be a mapping")
+            values: dict[str, str | bool] = {}
+            for name, value in bindings.items():
+                if target.placeholder(name) is None:
+                    raise ConfigError(
+                        f"{step_where}: unknown placeholder {name!r} in {target_id!r}"
+                    )
+                if not isinstance(value, (str, bool, int, float)):
+                    raise ConfigError(f"{step_where}: {name!r} must be a scalar value")
+                value = value if isinstance(value, bool) else str(value)
+                if isinstance(value, str):
+                    refs = referenced_names(value)
+                    if refs and (len(refs) != 1 or value != "${" + refs[0] + "}"):
+                        raise ConfigError(
+                            f"{step_where}: {name!r} must use a single input reference"
+                        )
+                    if refs and refs[0] not in names:
+                        raise ConfigError(f"{step_where}: unknown playbook input {refs[0]!r}")
+                values[name] = value
+            for ph in target.placeholders:
+                if not ph.optional and ph.default is None and ph.name not in values:
+                    raise ConfigError(f"{step_where}: missing required placeholder {ph.name!r}")
+            severity = max(severity, target.severity, key=SEVERITIES.index)
+            nocache = nocache or target.nocache
+            steps.append(PlaybookStep(target_group, target, values))
+        group.commands.append(
+            Command(
+                id=playbook_id,
+                name=str(item["name"]),
+                description=_opt_str(item.get("description")) or "",
+                tags=_parse_tags(item.get("tags"), where=where),
+                severity=severity,
+                nocache=nocache,
+                placeholders=placeholders,
+                steps=steps,
+            )
+        )
+    config.groups.append(group)
 
 
 def _add_implicit_placeholders(command: Command) -> None:

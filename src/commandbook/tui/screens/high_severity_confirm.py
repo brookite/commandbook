@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from rich.markup import escape
 from textual.app import ComposeResult
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
@@ -22,13 +22,21 @@ class HighSeverityConfirmScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         command = self.entry.command
-        with Vertical(id="high-severity-confirm"):
-            yield Static("HIGH-RISK COMMAND", id="confirm-level")
+        kind = "playbook" if command.steps else "command"
+        with VerticalScroll(id="high-severity-confirm"):
+            yield Static(f"HIGH-RISK {kind.upper()}", id="confirm-level")
             yield Static(escape(command.name), id="confirm-title")
             if command.description:
                 yield Static(escape(command.description), id="confirm-description")
+            if command.steps:
+                yield Static(
+                    "\n".join(
+                        f"{escape(step.command.id)} (severity: {step.command.severity})"
+                        for step in command.steps
+                    )
+                )
             yield Static(
-                "Are you sure you want to run this command? "
+                f"Are you sure you want to run this {kind}? "
                 "It may make destructive or irreversible changes.",
                 id="confirm-warning",
             )

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from commandbook.connectors.models import ConnectorError, DetectedShell, ResolvedConnector
 from commandbook.connectors.session import PtySession
 
@@ -13,6 +16,7 @@ class ConnectionManager:
         self.connector: ResolvedConnector | None = None
         self._session: PtySession | None = None
         self._interactive = interactive
+        self._batch = False
 
     @property
     def connected(self) -> bool:
@@ -33,7 +37,7 @@ class ConnectionManager:
             raise RuntimeError("No connector selected")
         if self._session is None:
             self._session = PtySession(self.connector, interactive=self._interactive)
-        elif self.connector.persistent and not self._session.alive:
+        elif (self.connector.persistent or self._batch) and not self._session.alive:
             raise ConnectorError("Persistent connector is no longer running; reconnect with Ctrl+S")
         try:
             return self._session.start()
@@ -50,10 +54,25 @@ class ConnectionManager:
         try:
             return self._session.run(command, cwd=cwd)
         finally:
-            if not self.connector.persistent:
+            if not self.connector.persistent and not self._batch:
                 self._session.close()
                 self._session = None
                 self.connector = None
+
+    @contextmanager
+    def batch(self) -> Iterator[None]:
+        """Keep a next-command connector alive until the whole playbook finishes."""
+        self._batch = True
+        try:
+            yield
+        finally:
+            self._batch = False
+            if (
+                self._session is not None
+                and self.connector is not None
+                and not self.connector.persistent
+            ):
+                self.disconnect()
 
     def disconnect(self) -> None:
         if self._session is not None:

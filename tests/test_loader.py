@@ -16,12 +16,31 @@ TOML_EXAMPLE = EXAMPLES / "commandbook.toml"
 def test_load_example_config():
     config = load_config(EXAMPLE)
     assert config.settings.shell == "auto"
-    assert [g.name for g in config.groups] == ["Docker", "AWS", "Git"]
+    assert [g.name for g in config.groups] == ["Docker", "AWS", "Git", "Python", "Playbooks"]
     assert "aws" in config.variable_groups
     assert config.variable_groups["aws"].values["region"] == ["us-east-1", "eu-west-1"]
 
     commands = {cmd.id: cmd for _, cmd in config.iter_commands()}
-    assert set(commands) == {"docker-build", "aws-ec2-list", "git-log"}
+    assert set(commands) == {
+        "docker-build",
+        "aws-ec2-list",
+        "git-status",
+        "git-log",
+        "python-http-server",
+        "git-summary",
+    }
+    assert commands["python-http-server"].template == "python -m http.server 8000 --bind 127.0.0.1"
+    assert {
+        command.id: [ph.name for ph in command.placeholders if ph.positional]
+        for command in commands.values()
+    } == {
+        "docker-build": ["tag", "context"],
+        "aws-ec2-list": ["region"],
+        "git-status": [],
+        "git-log": ["limit"],
+        "python-http-server": [],
+        "git-summary": ["limit"],
+    }
 
     build = commands["docker-build"]
     df = build.placeholder("dockerfile")
@@ -47,6 +66,13 @@ def test_yaml_and_toml_examples_define_the_same_commands():
     ]
     assert [(command.id, command.nocache) for _, command in yaml_config.iter_commands()] == [
         (command.id, command.nocache) for _, command in toml_config.iter_commands()
+    ]
+    assert [
+        (command.id, [ph.name for ph in command.placeholders if ph.positional])
+        for _, command in yaml_config.iter_commands()
+    ] == [
+        (command.id, [ph.name for ph in command.placeholders if ph.positional])
+        for _, command in toml_config.iter_commands()
     ]
 
 

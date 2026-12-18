@@ -11,6 +11,10 @@ import re
 from collections.abc import Sequence
 from datetime import date
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from commandbook.config.models import Placeholder
 
 KNOWN_TYPES = frozenset(
     {
@@ -84,6 +88,34 @@ def validate_value(
 
     # Unreachable: covered by the KNOWN_TYPES check above.
     raise ValidationError(f"Type {type_name!r} is not handled by the validator")
+
+
+def validate_placeholder(
+    placeholder: Placeholder,
+    raw: object,
+    *,
+    search_dirs: Sequence[str] = (),
+    remote: bool = False,
+    presets: Sequence[str] = (),
+) -> str | bool:
+    """Apply a placeholder's default, optionality, presets and type validation."""
+    if raw is None:
+        raw = placeholder.default
+    if placeholder.type == "checkbox":
+        return validate_value("checkbox", raw if raw is not None else False)
+    text = "" if raw is None else str(raw).strip()
+    if not text:
+        if placeholder.optional:
+            return ""
+        raise ValidationError("required")
+    if presets and text not in presets:
+        raise ValidationError(f"expected one of {', '.join(presets)}")
+    validation_type = (
+        "string" if remote and placeholder.type in ("file", "directory") else placeholder.type
+    )
+    return validate_value(
+        validation_type, text, pattern=placeholder.pattern, search_dirs=search_dirs
+    )
 
 
 def _validate_checkbox(raw: object) -> bool:

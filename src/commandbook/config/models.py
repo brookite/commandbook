@@ -55,7 +55,7 @@ class Placeholder:
 
 @dataclass(slots=True)
 class Command:
-    """A prepared command with placeholders."""
+    """A shell command or a sequence of registered commands, with placeholders."""
 
     id: str
     name: str
@@ -68,6 +68,7 @@ class Command:
     placeholders: list[Placeholder] = field(default_factory=list)
     cwd: str | None = None
     cwd_from: str | None = None
+    steps: list[PlaybookStep] = field(default_factory=list)
 
     def template_for(self, shell: str, dialect: str | None = None) -> str:
         """Return the template for a specific shell.
@@ -120,6 +121,15 @@ class Group:
     cwd: str | None = None
     search_dirs: list[str] = field(default_factory=list)
     variables: str | None = None
+
+
+@dataclass(slots=True)
+class PlaybookStep:
+    """A registered shell command and its configured input bindings."""
+
+    group: Group
+    command: Command
+    values: dict[str, str | bool] = field(default_factory=dict)
 
 
 @dataclass(slots=True)

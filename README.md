@@ -46,9 +46,9 @@ Use `run` to execute a configured command by its ID:
 ```sh
 commandbook --config examples/commandbook.yaml run --available
 commandbook --config examples/commandbook.yaml run docker-build --help
-commandbook --config examples/commandbook.yaml run docker-build --tag my-image --context .
-commandbook --connect production run git-log --limit 10
-commandbook run --no-interactive git-log --limit 10
+commandbook --config examples/commandbook.yaml run docker-build my-image .
+commandbook --connect production run git-log 10
+commandbook run --no-interactive git-log 10
 ```
 
 Command-specific help is generated from the configuration, including the command
@@ -68,10 +68,11 @@ placeholders:
   - name: context
     type: directory
     default: .
+    positional: true
 ```
 
-With this configuration, `commandbook run docker-build my-image --context .`
-passes `my-image` to `tag`. Positional placeholders follow declaration order;
+With this configuration, `commandbook run docker-build my-image .`
+passes `my-image` to `tag` and `.` to `context`. Positional placeholders follow declaration order;
 required positionals must precede optional positionals and those with defaults.
 Use `--` before positional values beginning with `-`, or `--name=VALUE` for named
 values beginning with `-`. Commandbook options such as `--config` and `--connect`
@@ -103,10 +104,12 @@ groups:
           - name: tag
             label: Image tag
             type: string
+            positional: true
           - name: context
             label: Build context
             type: directory
             default: .
+            positional: true
 ```
 
 See [examples/commandbook.yaml](examples/commandbook.yaml) for a full YAML example.
@@ -121,6 +124,7 @@ reference.
 | `variables.groups` | Named reusable value presets. |
 | `connectors` | Named shell, SSH, or Docker connector aliases. |
 | `groups` | Command groups with their commands and placeholders. |
+| `playbooks` | Named sequences of registered commands with shared inputs. |
 
 ### Command fields
 
@@ -166,6 +170,54 @@ reference.
 | `email`, `phone` | Email address or phone number. |
 | `file`, `directory` | Existing local paths; treated as remote paths under a connector. |
 | `checkbox` | Optional yes/no gate for an optional segment. |
+
+## Playbooks
+
+A playbook runs registered commands in order, stopping at the first failure.
+It has its own ID, name, optional description, tags, severity, and placeholders.
+The examples include `git-summary`, which runs `git-status` and `git-log`:
+
+```yaml
+playbooks:
+  - id: git-summary
+    name: Repository summary
+    placeholders:
+      - name: limit
+        type: int
+        positional: true
+        default: 10
+    steps:
+      - command: git-status
+      - command: git-log
+        values:
+          limit: '${limit}'
+```
+
+```sh
+commandbook --config examples/commandbook.yaml run git-summary 5
+commandbook --config examples/commandbook.yaml run git-summary --help
+```
+
+Playbooks appear in CLI `--available` and in the TUI's Playbooks group.
+Their inputs are collected once. Each step's `command` references a registered
+shell command by ID, and `values` maps its placeholder names to scalar literals
+or a single `${input}` reference to a declared playbook placeholder.
+Unspecified step parameters use the command's defaults or optional values.
+Required parameters without defaults need explicit bindings. Nested playbooks
+are unsupported. The command IDs and playbook IDs share one namespace.
+
+Each step validates its bound inputs immediately before it runs, so a later step
+can use a file produced by an earlier one. Declare a playbook input as `string`
+when its file or directory will be created during the playbook. The commands retain
+their configured working directories, quoting rules and shell templates. A selected
+connector stays open for the entire playbook. Next-command connectors close afterwards.
+Local steps run in separate shell processes, inheriting the invocation's working
+directory unless the command or its group specifies one.
+
+A playbook uses the highest severity of its own configuration and its steps. It
+requires confirmation once if that severity is `high`. It also inherits `nocache: true`
+from any step. You can disable caching explicitly on the playbook itself. On failure, the TUI
+returns to the command list and CLI returns the failed step's exit code.
 
 ## Connectors
 

@@ -50,7 +50,7 @@ def test_app_main_view_lists_all_commands():
             options = app.query_one("#commands", OptionList)
             # Main view shows every command.
             assert app._level == "all"
-            assert options.option_count == 3
+            assert options.option_count == 6
 
             app.apply_query("docker")
             await pilot.pause()
@@ -58,7 +58,7 @@ def test_app_main_view_lists_all_commands():
 
             app.apply_query("")
             await pilot.pause()
-            assert options.option_count == 3
+            assert options.option_count == 6
 
     _run(scenario())
 
@@ -73,7 +73,7 @@ def test_app_toggle_groups_and_drill_and_back():
             app.action_toggle_groups()
             await pilot.pause()
             assert app._level == "groups"
-            assert options.option_count == 3  # Docker, AWS, Git
+            assert options.option_count == 5  # Docker, AWS, Git, Python, Playbooks
 
             # Enter a group -> its commands.
             docker = next(g for g in app.registry.groups() if g.name == "Docker")
@@ -91,7 +91,7 @@ def test_app_toggle_groups_and_drill_and_back():
             app.action_toggle_groups()
             await pilot.pause()
             assert app._level == "all"
-            assert options.option_count == 3
+            assert options.option_count == 6
 
     _run(scenario())
 

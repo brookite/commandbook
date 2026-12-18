@@ -12,7 +12,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Checkbox, Input, Label, Select, Static
 
-from commandbook.placeholders.types import ValidationError, validate_value
+from commandbook.placeholders.types import ValidationError, validate_placeholder, validate_value
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -74,6 +74,13 @@ class PlaceholderFormScreen(ModalScreen[FormSubmission | None]):
                 yield Static("  ".join(metadata), id="form-tags")
             if command.description:
                 yield Static(escape(command.description), id="form-description")
+            if command.steps:
+                yield Label(
+                    "\n".join(
+                        f"{number}. {escape(step.command.name)}"
+                        for number, step in enumerate(command.steps, 1)
+                    )
+                )
             for placeholder in command.placeholders:
                 yield from self._compose_field(placeholder)
             yield Static("", id="form-error")
@@ -186,25 +193,10 @@ class PlaceholderFormScreen(ModalScreen[FormSubmission | None]):
         values: Values = {}
         for placeholder in self.entry.command.placeholders:
             widget = self._inputs[placeholder.name]
-            if isinstance(widget, Checkbox):
-                values[placeholder.name] = widget.value
-                continue
-
-            raw = self._raw_value(widget)
-            if not raw:
-                if placeholder.optional:
-                    values[placeholder.name] = ""
-                    continue
-                self._show_error(f"{placeholder.label or placeholder.name}: required")
-                return
+            raw = widget.value if isinstance(widget, Checkbox) else self._raw_value(widget)
             try:
-                validation_type = (
-                    "string"
-                    if self.remote_paths and placeholder.type in ("file", "directory")
-                    else placeholder.type
-                )
-                values[placeholder.name] = validate_value(
-                    validation_type, raw, pattern=placeholder.pattern, search_dirs=search_dirs
+                values[placeholder.name] = validate_placeholder(
+                    placeholder, raw, search_dirs=search_dirs, remote=self.remote_paths
                 )
             except ValidationError as exc:
                 self._show_error(f"{placeholder.label or placeholder.name}: {exc}")

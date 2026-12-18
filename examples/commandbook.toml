@@ -31,6 +31,7 @@ template = "docker build -t ${tag}[[ -f ${dockerfile}]] ${context}"
 name = "tag"
 label = "Image tag"
 type = "string"
+positional = true
 
 [[groups.commands.placeholders]]
 name = "dockerfile"
@@ -43,6 +44,7 @@ name = "context"
 label = "Build context"
 type = "directory"
 default = "."
+positional = true
 
 # --- Command group: AWS (shows variable presets) ---
 [[groups]]
@@ -60,6 +62,7 @@ template = "aws ec2 describe-instances --region ${region}[[ --filters ${filters}
 name = "region"
 label = "Region"
 type = "string"
+positional = true
 
 [[groups.commands.placeholders]]
 name = "filters"
@@ -71,6 +74,12 @@ optional = true
 # --- Command group: Git ---
 [[groups]]
 name = "Git"
+
+[[groups.commands]]
+id = "git-status"
+name = "Working tree status"
+description = "Show changes in the current repository"
+template = "git status --short"
 
 [[groups.commands]]
 id = "git-log"
@@ -85,3 +94,32 @@ name = "limit"
 label = "How many commits"
 type = "int"
 optional = true
+positional = true
+
+# --- Command group: Python ---
+[[groups]]
+name = "Python"
+
+[[groups.commands]]
+id = "python-http-server"
+name = "Local HTTP server"
+description = "Serve the current directory on http://127.0.0.1:8000"
+template = "python -m http.server 8000 --bind 127.0.0.1"
+
+[[playbooks]]
+id = "git-summary"
+name = "Repository summary"
+description = "Show working tree changes and recent commits"
+
+[[playbooks.placeholders]]
+name = "limit"
+type = "int"
+positional = true
+default = 10
+
+[[playbooks.steps]]
+command = "git-status"
+
+[[playbooks.steps]]
+command = "git-log"
+values = { limit = "${limit}" }

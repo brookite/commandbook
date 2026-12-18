@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import cast
 
@@ -15,7 +15,7 @@ from textual.widgets import Footer, Header, Input, OptionList, Static
 from textual.widgets.option_list import Option
 
 from commandbook.cache import DEFAULT_CACHE_PATH, FormValueCache
-from commandbook.commands.builder import RenderSpec, build_command
+from commandbook.commands.execution import render_step, run_sequence
 from commandbook.commands.registry import CommandEntry, CommandRegistry
 from commandbook.config.loader import ConfigError, default_config_path, load_config
 from commandbook.config.loader import default_config_paths as default_config_paths
@@ -27,8 +27,9 @@ from commandbook.connectors import (
     resolve_connector,
 )
 from commandbook.connectors.parser import parse_connector_command
+from commandbook.placeholders.types import ValidationError
 from commandbook.shell.detect import ShellNotFoundError, detect_shell
-from commandbook.shell.runner import resolve_cwd, run_command
+from commandbook.shell.runner import run_command
 from commandbook.tui.screens.connector_picker import ConnectorPickerScreen, ConnectorRequest
 from commandbook.tui.screens.high_severity_confirm import HighSeverityConfirmScreen
 from commandbook.tui.screens.placeholder_form import FormSubmission, PlaceholderFormScreen
@@ -48,6 +49,8 @@ class _NavOptionList(OptionList):
 def _format_entry(entry: CommandEntry, *, show_group: bool = False) -> str:
     """Render a command entry as a Rich-markup line for the option list."""
     line = escape(entry.command.name)
+    if entry.command.steps:
+        line += f"  [dim]({len(entry.command.steps)} steps)[/dim]"
     if show_group:
         line += f"  [dim]· {escape(entry.group.name)}[/dim]"
     elif entry.command.description:
@@ -91,7 +94,7 @@ class CommandbookApp(App[None]):
     .hint { color: $text-muted; }
     .warn { color: $warning; }
     HighSeverityConfirmScreen { align: center middle; }
-    #high-severity-confirm { width: 64; height: auto; border: thick $error;
+    #high-severity-confirm { width: 64; height: auto; max-height: 90%; border: thick $error;
                              background: $surface; padding: 1 2; }
     #confirm-level { color: $error; text-style: bold; }
     #confirm-title { height: auto; text-style: bold; padding-top: 1; }
@@ -372,58 +375,39 @@ class CommandbookApp(App[None]):
 
         try:
             shell = detect_shell(self._shell_pref)
-        except ShellNotFoundError as exc:
-            self.notify(str(exc), severity="error")
+
+            def run_local_step(step: CommandEntry, bound: dict[str, str | bool]) -> int:
+                command, cwd = render_step(step, bound, shell)
+                print(f"$ {command}\n")
+                return run_command(shell, command, cwd=cwd)
+
+            with self.suspend():
+                code = run_sequence(entry, values, self.store, run_local_step)
+                input("\n[Commandbook] Press Enter to return…")
+        except (ShellNotFoundError, ValidationError, OSError, KeyError) as exc:
+            self.notify(str(exc), severity="error", timeout=10)
             return
-
-        template = entry.command.template_for(shell.name)
-        specs = {
-            placeholder.name: RenderSpec(
-                escape=placeholder.escape,
-                quote_style=placeholder.quote_style,
-                strip_quotes=placeholder.strip_quotes,
-            )
-            for placeholder in entry.command.placeholders
-        }
-        command = build_command(
-            template, values, quote_as=shell.quote_as, cwd=os.getcwd(), specs=specs
-        )
-        cwd = resolve_cwd(entry.command, entry.group, values)
-
-        with self.suspend():
-            print(f"$ {command}\n")
-            code = run_command(shell, command, cwd=cwd)
-            input("\n[Commandbook] Press Enter to return…")
         self._handle_exit(entry, values, code)
 
     def _run_connected(self, entry: CommandEntry, values: dict[str, str | bool]) -> None:
+        def run_connected_step(step: CommandEntry, bound: dict[str, str | bool]) -> int:
+            shell = self.connection.prepare()
+            command, cwd = render_step(step, bound, shell)
+            print(f"$ {command}\n")
+            return self.connection.run(command, cwd=cwd)
+
         try:
-            with self.suspend():
-                shell = self.connection.prepare()
-                cwd = resolve_cwd(entry.command, entry.group, values)
-                template = entry.command.template_for(shell.name, shell.dialect)
-                specs = {
-                    placeholder.name: RenderSpec(
-                        escape=placeholder.escape,
-                        quote_style=placeholder.quote_style,
-                        strip_quotes=placeholder.strip_quotes,
-                    )
-                    for placeholder in entry.command.placeholders
-                }
-                command = build_command(
-                    template,
-                    values,
-                    quote_as=shell.quote_as,
-                    cwd=cwd or ".",
-                    specs=specs,
-                )
-                print(f"$ {command}\n")
-                code = self.connection.run(command, cwd=cwd)
+            with self.suspend(), self.connection.batch() if entry.command.steps else nullcontext():
+                code = run_sequence(entry, values, self.store, run_connected_step, remote=True)
                 input("\n[Commandbook] Press Enter to return…")
         except ConnectorError as exc:
             self._connector_blocked = True
             self.notify(str(exc), severity="error", timeout=10)
             self.query_one("#status", Static).update(str(exc))
+            self._update_connection_status()
+            return
+        except (ValidationError, OSError, KeyError) as exc:
+            self.notify(str(exc), severity="error", timeout=10)
             self._update_connection_status()
             return
         self._connector_blocked = False
@@ -437,7 +421,7 @@ class CommandbookApp(App[None]):
         code: int,
     ) -> None:
         self.notify(f"Exited with code {code}")
-        if code != 0 and entry.command.placeholders:
+        if code != 0 and entry.command.placeholders and not entry.command.steps:
             self._launch(entry, initial_values=values)
 
     def action_select_connector(self) -> None:
