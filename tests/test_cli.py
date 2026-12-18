@@ -81,6 +81,24 @@ def test_available_and_command_help(config_args, capsys):
         assert text in output
 
 
+@pytest.mark.parametrize(
+    ("suffix", "content", "code", "message"),
+    [
+        ("yaml", "settings: {shell: auto}", 0, "Valid config"),
+        ("toml", '[settings]\nshell = "auto"', 0, "Valid config"),
+        ("yaml", "settings: [", 1, "Failed to parse config"),
+        ("toml", '[settings]\nshell = "invalid"', 1, "settings.shell"),
+    ],
+)
+def test_validate_config(tmp_path, monkeypatch, capsys, suffix, content, code, message):
+    path = tmp_path / f"commandbook.{suffix}"
+    path.write_text(content, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["--connect", "unused-target", "validate"]) == code
+    output = capsys.readouterr()
+    assert message in (output.out if code == 0 else output.err)
+
+
 def test_run_renders_and_propagates_exit_code(config_args, monkeypatch):
     shell = Shell("bash", "bash", ("-c",), BASH_QUOTERS)
     monkeypatch.setattr(cli, "detect_shell", lambda _: shell)

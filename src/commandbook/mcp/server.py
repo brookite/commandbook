@@ -20,12 +20,23 @@ from mcp.server.stdio import stdio_server
 from commandbook.commands.builder import Value
 from commandbook.commands.execution import render_step, run_sequence
 from commandbook.commands.registry import CommandEntry
-from commandbook.config.loader import ConfigError
+from commandbook.config.loader import ConfigError, parse_config_text
 from commandbook.config.models import Config
 from commandbook.connectors import ConnectionManager, ConnectorError, ResolvedConnector
 from commandbook.placeholders.types import ValidationError, validate_placeholder
 from commandbook.shell.detect import ShellNotFoundError, detect_shell
 from commandbook.variables.store import VariableStore
+
+_OUTPUT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "exit_code": {"type": ["integer", "null"]},
+        "stdout": {"type": "string"},
+        "stderr": {"type": "string"},
+        "error": {"type": "string"},
+    },
+    "required": ["exit_code", "stdout", "stderr"],
+}
 
 
 def _tool_name(command_id: str) -> str:
@@ -73,16 +84,7 @@ def _tool(entry: CommandEntry, store: VariableStore) -> types.Tool:
             "required": required,
             "additionalProperties": False,
         },
-        output_schema={
-            "type": "object",
-            "properties": {
-                "exit_code": {"type": ["integer", "null"]},
-                "stdout": {"type": "string"},
-                "stderr": {"type": "string"},
-                "error": {"type": "string"},
-            },
-            "required": ["exit_code", "stdout", "stderr"],
-        },
+        output_schema=_OUTPUT_SCHEMA,
     )
 
 
@@ -119,6 +121,27 @@ def create_server(
             raise ConfigError(f"Duplicate MCP tool name for command {command.id!r}")
         entries[tool.name] = entry
         tools[tool.name] = tool
+
+    validation_name = "validate_config"
+    suffix = 2
+    while validation_name in tools:
+        validation_name = f"validate_config_{suffix}"
+        suffix += 1
+    tools[validation_name] = types.Tool(
+        name=validation_name,
+        title="Validate Commandbook config",
+        description="Validate YAML or TOML configuration text without executing commands.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "content": {"type": "string", "description": "Complete configuration text."},
+                "format": {"type": "string", "enum": ["yaml", "toml"]},
+            },
+            "required": ["content", "format"],
+            "additionalProperties": False,
+        },
+        output_schema=_OUTPUT_SCHEMA,
+    )
 
     remote_output = bytearray()
     connection = ConnectionManager(interactive=False, output=remote_output.extend)
@@ -203,16 +226,24 @@ def create_server(
     async def call_tool(
         _ctx: ServerRequestContext[None], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
-        entry = entries.get(params.name)
-        if entry is None:
+        tool = tools.get(params.name)
+        if tool is None:
             return _result(None, error=f"Unknown or disabled tool {params.name!r}")
         arguments = params.arguments or {}
         try:
-            Draft202012Validator(tools[params.name].input_schema).validate(arguments)
+            Draft202012Validator(tool.input_schema).validate(arguments)
         except SchemaError as exc:
             return _result(None, error=exc.message)
         async with lock:
-            return await anyio.to_thread.run_sync(execute, entry, arguments)
+            if params.name == validation_name:
+                try:
+                    await anyio.to_thread.run_sync(
+                        parse_config_text, arguments["content"], "." + arguments["format"]
+                    )
+                except ConfigError as exc:
+                    return _result(1, error=str(exc))
+                return _result(0, stdout="Valid config")
+            return await anyio.to_thread.run_sync(execute, entries[params.name], arguments)
 
     @asynccontextmanager
     async def lifespan(_server: Server[None]) -> AsyncIterator[None]:

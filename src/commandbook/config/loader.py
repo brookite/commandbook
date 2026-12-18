@@ -1,4 +1,4 @@
-"""Reading and validating a TOML config into :mod:`commandbook.config.models`."""
+"""Reading and validating YAML and TOML configs into :mod:`commandbook.config.models`."""
 
 from __future__ import annotations
 
@@ -55,9 +55,17 @@ def load_config(path: str | Path) -> Config:
         raw = path.read_bytes()
     except OSError as exc:
         raise ConfigError(f"Could not read config {path}: {exc}") from exc
-    suffix = path.suffix.lower()
     try:
         text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"Failed to parse config {path}: {exc}") from exc
+    return parse_config_text(text, path.suffix, source=str(path))
+
+
+def parse_config_text(text: str, suffix: str, *, source: str = "input") -> Config:
+    """Load a YAML or TOML document from text without accessing the filesystem."""
+    suffix = suffix.lower()
+    try:
         if suffix in _YAML_SUFFIXES:
             loaded = yaml.safe_load(text)
             data = {} if loaded is None else loaded
@@ -67,11 +75,14 @@ def load_config(path: str | Path) -> Config:
             raise ConfigError(
                 f"Unsupported config format {suffix or '<none>'!r}; use .yaml, .yml, or .toml"
             )
-    except (tomllib.TOMLDecodeError, yaml.YAMLError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"Failed to parse config {path}: {exc}") from exc
+    except (tomllib.TOMLDecodeError, yaml.YAMLError) as exc:
+        raise ConfigError(f"Failed to parse config {source}: {exc}") from exc
     if not isinstance(data, dict):
-        raise ConfigError(f"Config {path} must contain a top-level mapping")
-    return parse_config(data)
+        raise ConfigError(f"Config {source} must contain a top-level mapping")
+    try:
+        return parse_config(data)
+    except TypeError as exc:
+        raise ConfigError(f"Invalid config {source}: {exc}") from exc
 
 
 def parse_config(data: dict[str, Any]) -> Config:

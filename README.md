@@ -86,6 +86,21 @@ The executed command can still read terminal input. CLI execution uses no form c
 Each connected CLI invocation closes its connection on completion, including aliases
 configured as persistent.
 
+### Validate a configuration
+
+```sh
+commandbook --config examples/commandbook.yaml validate
+commandbook --config examples/commandbook.toml validate
+commandbook validate
+```
+
+`validate` loads the configuration using the same parser as the TUI and CLI,
+checking syntax and supported configuration fields and references. Without an explicit
+path it uses the standard config search. It prints a success message and returns
+exit code 0, or reports a configuration error and returns 1. No commands or
+connectors are started. Runtime placeholder values and target-shell execution
+are checked when commands run.
+
 ### MCP server (stdio)
 
 Start the MCP server to expose registered commands and playbooks as tools to a
@@ -117,6 +132,15 @@ Each tool advertises its placeholders as JSON Schema properties, using integer,
 number, boolean, or string types. Preset choices are exposed as strings. Omit an
 optional argument to use the configured default or empty value. Use JSON text for
 JSON placeholders. Arguments are still validated by Commandbook.
+
+The built-in `validate_config` tool validates a complete YAML or TOML document
+passed as text, including unsaved edits. For example, call it with
+`{"format": "yaml", "content": "groups: []"}`. The `format` property accepts `yaml`
+or `toml`. It checks the document without running commands, opening a connector,
+or replacing the server's active configuration. It returns `exit_code: 0` for a
+valid configuration, or `exit_code: 1` and an `error` message for an invalid one.
+If a configured tool already has that name, the validator uses the next available
+numbered name (`validate_config_2`, etc.). Discover its actual name via MCP tool listing.
 
 Results contain `exit_code`, `stdout`, and `stderr`; failed execution returns an MCP
 tool error with captured output and an `error` message when applicable. A missing

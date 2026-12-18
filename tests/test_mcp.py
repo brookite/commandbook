@@ -12,7 +12,7 @@ import anyio
 import pytest
 from mcp import Client, StdioServerParameters
 
-from commandbook.config.loader import load_config
+from commandbook.config.loader import load_config, parse_config
 from commandbook.connectors import manager, resolve_connector
 from commandbook.connectors.models import shell_from_name
 from commandbook.mcp.server import create_server
@@ -81,7 +81,7 @@ def test_stdio_tools_and_execution(config_path):
         )
         async with Client(params) as client:
             tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-            assert set(tools) == {"echo", "fail", "sequence"}
+            assert set(tools) == {"echo", "fail", "sequence", "validate_config"}
             schema = tools["echo"].input_schema
             assert schema["required"] == ["message"]
             assert schema["properties"]["count"]["type"] == "integer"
@@ -100,6 +100,63 @@ def test_stdio_tools_and_execution(config_path):
             assert result.structured_content["exit_code"] == 7
             assert "first 2" in result.structured_content["stdout"]
             assert "last" not in result.structured_content["stdout"]
+
+            result = await client.call_tool(
+                "validate_config", {"format": "yaml", "content": "groups: []"}
+            )
+            assert not result.is_error
+            assert result.structured_content["exit_code"] == 0
+
+    anyio.run(verify)
+
+
+def test_mcp_validate_config():
+    config = parse_config(
+        {
+            "groups": [
+                {
+                    "name": "Example",
+                    "commands": [
+                        {
+                            "id": "validate_config",
+                            "name": "Existing command",
+                            "template": "echo existing",
+                        }
+                    ],
+                }
+            ]
+        }
+    )
+
+    async def verify():
+        async with Client(create_server(config)) as client:
+            tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+            assert set(tools) == {"validate_config", "validate_config_2"}
+            assert tools["validate_config"].title == "Existing command"
+            for format_, content, error in (
+                ("yaml", "groups: []", None),
+                ("toml", '[settings]\nshell = "auto"', None),
+                ("yaml", "groups: [", "Failed to parse config"),
+                ("toml", "[settings", "Failed to parse config"),
+                (
+                    "yaml",
+                    "playbooks: [{id: p, name: P, steps: [{command: missing}]}]",
+                    "unknown shell command",
+                ),
+                ("yaml", "groups: [{name: G, search_dirs: null}]", "Invalid config"),
+            ):
+                result = await client.call_tool(
+                    "validate_config_2", {"format": format_, "content": content}
+                )
+                assert bool(result.is_error) == bool(error)
+                assert result.structured_content["exit_code"] == (1 if error else 0)
+                if error:
+                    assert error in result.structured_content["error"]
+            result = await client.call_tool(
+                "validate_config_2", {"format": "json", "content": "{}"}
+            )
+            assert result.is_error
+            assert {tool.name for tool in (await client.list_tools()).tools} == set(tools)
 
     anyio.run(verify)
 

@@ -53,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--available", action="store_true", help="List command and playbook IDs.")
     run.add_argument("--no-interactive", action="store_true", help="Suppress Commandbook prompts.")
     run.add_argument("command_args", nargs=argparse.REMAINDER, metavar="ID [ARGS ...]")
+    modes.add_parser("validate", help="Validate a YAML or TOML config without running commands.")
     mcp = modes.add_parser("mcp", help="Serve configured commands and playbooks over MCP stdio.")
     mcp.add_argument("--allow-high", action="store_true", help="Expose high-severity tools.")
     mcp.add_argument("--timeout", type=float, default=300, help="Step timeout in seconds (300).")
@@ -200,29 +201,33 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.persistent and not args.connect:
         parser.error("--persistent requires --connect")
-    if args.mode in ("run", "mcp"):
+    if args.mode in ("run", "mcp", "validate"):
         try:
-            if args.mode == "mcp":
-                from commandbook.mcp.server import serve
-
-                if not math.isfinite(args.timeout) or args.timeout <= 0:
-                    parser.error("--timeout must be a positive finite number")
-                path = args.config or default_config_path()
-                if path is None:
-                    raise ConfigError(
-                        "No config found. Pass --config or add a default configuration file."
-                    )
-                config = load_config(path)
-                connector = (
-                    resolve_connector(
-                        args.connect, config.connectors, persistent_override=args.persistent
-                    )
-                    if args.connect is not None
-                    else None
+            if args.mode == "run":
+                return _run(args, parser)
+            if args.mode == "mcp" and (not math.isfinite(args.timeout) or args.timeout <= 0):
+                parser.error("--timeout must be a positive finite number")
+            path = args.config or default_config_path()
+            if path is None:
+                raise ConfigError(
+                    "No config found. Pass --config or add a default configuration file."
                 )
-                serve(config, connector=connector, allow_high=args.allow_high, timeout=args.timeout)
+            config = load_config(path)
+            if args.mode == "validate":
+                print(f"Valid config: {path}")
                 return 0
-            return _run(args, parser)
+
+            from commandbook.mcp.server import serve
+
+            connector = (
+                resolve_connector(
+                    args.connect, config.connectors, persistent_override=args.persistent
+                )
+                if args.connect is not None
+                else None
+            )
+            serve(config, connector=connector, allow_high=args.allow_high, timeout=args.timeout)
+            return 0
         except (
             ConfigError,
             ConnectorError,
