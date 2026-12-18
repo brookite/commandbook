@@ -108,3 +108,18 @@ def test_ephemeral_session_clears_selection():
     manager.select(connector)
     assert manager.run("true") == 0
     assert manager.connector is None
+
+
+@pytest.mark.skipif(os.name == "nt" or shutil.which("bash") is None, reason="POSIX bash required")
+def test_pty_captures_output_for_noninteractive_caller(capfd):
+    output = bytearray()
+    manager = ConnectionManager(interactive=False, output=output.extend)
+    manager.select(parse_connector_command(shutil.which("bash") or "bash", persistent=True))
+    try:
+        assert manager.run("printf captured", timeout=5) == 0
+        assert b"captured" in output
+        with pytest.raises(ConnectorError, match="timed out"):
+            manager.run("sleep 10", timeout=0.1)
+    finally:
+        manager.disconnect()
+    assert capfd.readouterr().out == ""

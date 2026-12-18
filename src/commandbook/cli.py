@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from contextlib import nullcontext
 from pathlib import Path
@@ -41,7 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Keep a raw --connect session open between commands.",
     )
-    run = parser.add_subparsers(dest="mode").add_parser(
+    modes = parser.add_subparsers(dest="mode")
+    run = modes.add_parser(
         "run",
         help="Run a configured command or playbook without the TUI.",
         description="Run a configured command or playbook without the TUI.",
@@ -51,6 +53,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--available", action="store_true", help="List command and playbook IDs.")
     run.add_argument("--no-interactive", action="store_true", help="Suppress Commandbook prompts.")
     run.add_argument("command_args", nargs=argparse.REMAINDER, metavar="ID [ARGS ...]")
+    mcp = modes.add_parser("mcp", help="Serve configured commands and playbooks over MCP stdio.")
+    mcp.add_argument("--allow-high", action="store_true", help="Expose high-severity tools.")
+    mcp.add_argument("--timeout", type=float, default=300, help="Step timeout in seconds (300).")
     return parser
 
 
@@ -195,8 +200,28 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.persistent and not args.connect:
         parser.error("--persistent requires --connect")
-    if args.mode == "run":
+    if args.mode in ("run", "mcp"):
         try:
+            if args.mode == "mcp":
+                from commandbook.mcp.server import serve
+
+                if not math.isfinite(args.timeout) or args.timeout <= 0:
+                    parser.error("--timeout must be a positive finite number")
+                path = args.config or default_config_path()
+                if path is None:
+                    raise ConfigError(
+                        "No config found. Pass --config or add a default configuration file."
+                    )
+                config = load_config(path)
+                connector = (
+                    resolve_connector(
+                        args.connect, config.connectors, persistent_override=args.persistent
+                    )
+                    if args.connect is not None
+                    else None
+                )
+                serve(config, connector=connector, allow_high=args.allow_high, timeout=args.timeout)
+                return 0
             return _run(args, parser)
         except (
             ConfigError,

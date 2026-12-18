@@ -191,8 +191,9 @@ def test_playbook_reuses_next_command_connection(configured, monkeypatch, first_
     shell = shell_from_name("bash")
 
     class Session:
-        def __init__(self, connector, *, interactive):
+        def __init__(self, connector, *, interactive, output):
             assert not interactive
+            assert output is None
             assert connector.argv == ("ssh", "host")
             self.alive = False
             self.shell = shell
@@ -202,7 +203,8 @@ def test_playbook_reuses_next_command_connection(configured, monkeypatch, first_
             self.alive = True
             return self.shell
 
-        def run(self, command, *, cwd):
+        def run(self, command, *, cwd, timeout):
+            assert timeout is None
             events.append((command, cwd))
             return first_code if len(events) == 2 else 0
 

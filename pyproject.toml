@@ -5,6 +5,9 @@ description = "Консольный реестр CLI/shell-команд с пл�
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "anyio>=4.9",
+    "jsonschema>=4.20",
+    "mcp>=2.3,<3",
     "pexpect>=4.9; platform_system != 'Windows'",
     "pyyaml>=6.0",
     "textual>=0.80",

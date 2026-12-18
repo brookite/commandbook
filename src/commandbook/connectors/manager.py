@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from commandbook.connectors.models import ConnectorError, DetectedShell, ResolvedConnector
@@ -12,10 +12,13 @@ from commandbook.connectors.session import PtySession
 class ConnectionManager:
     """Own the selected connector and at most one PTY session."""
 
-    def __init__(self, *, interactive: bool = True) -> None:
+    def __init__(
+        self, *, interactive: bool = True, output: Callable[[bytes], None] | None = None
+    ) -> None:
         self.connector: ResolvedConnector | None = None
         self._session: PtySession | None = None
         self._interactive = interactive
+        self._output = output
         self._batch = False
 
     @property
@@ -36,7 +39,9 @@ class ConnectionManager:
         if self.connector is None:
             raise RuntimeError("No connector selected")
         if self._session is None:
-            self._session = PtySession(self.connector, interactive=self._interactive)
+            self._session = PtySession(
+                self.connector, interactive=self._interactive, output=self._output
+            )
         elif (self.connector.persistent or self._batch) and not self._session.alive:
             raise ConnectorError("Persistent connector is no longer running; reconnect with Ctrl+S")
         try:
@@ -46,13 +51,15 @@ class ConnectionManager:
             self._session = None
             raise
 
-    def run(self, command: str, *, cwd: str | None = None) -> int:
+    def run(self, command: str, *, cwd: str | None = None, timeout: float | None = None) -> int:
         if self.connector is None:
             raise RuntimeError("No connector selected")
         if self._session is None:
-            self._session = PtySession(self.connector, interactive=self._interactive)
+            self._session = PtySession(
+                self.connector, interactive=self._interactive, output=self._output
+            )
         try:
-            return self._session.run(command, cwd=cwd)
+            return self._session.run(command, cwd=cwd, timeout=timeout)
         finally:
             if not self.connector.persistent and not self._batch:
                 self._session.close()

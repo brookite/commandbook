@@ -86,6 +86,56 @@ The executed command can still read terminal input. CLI execution uses no form c
 Each connected CLI invocation closes its connection on completion, including aliases
 configured as persistent.
 
+### MCP server (stdio)
+
+Start the MCP server to expose registered commands and playbooks as tools to a
+local MCP client. The client's working directory and Commandbook's config search
+rules apply, so prefer an absolute config path in client settings.
+
+```sh
+commandbook --config examples/commandbook.yaml mcp
+commandbook --config examples/commandbook.yaml --connect production mcp
+commandbook --config examples/commandbook.yaml mcp --allow-high --timeout 600
+```
+
+For example, configure an MCP client with the following stdio server definition:
+
+```json
+{
+  "mcpServers": {
+    "commandbook": {
+      "command": "commandbook",
+      "args": ["--config", "/absolute/path/commandbook.yaml", "mcp"]
+    }
+  }
+}
+```
+
+Tool names match command and playbook IDs when those IDs contain 1–64 ASCII letters,
+digits, underscores, or hyphens. Other IDs get a deterministic compatible name.
+Each tool advertises its placeholders as JSON Schema properties, using integer,
+number, boolean, or string types. Preset choices are exposed as strings. Omit an
+optional argument to use the configured default or empty value. Use JSON text for
+JSON placeholders. Arguments are still validated by Commandbook.
+
+Results contain `exit_code`, `stdout`, and `stderr`; failed execution returns an MCP
+tool error with captured output and an `error` message when applicable. A missing
+exit code means the command could not finish normally. Local command stdin is
+closed. Each step has a 300-second timeout, adjustable with `--timeout`.
+Output is decoded as UTF-8 with replacement for invalid bytes. A timeout ends
+the shell process or connector session; independently launched processes may survive.
+
+`--connect` selects one connector for all tool calls. Persistent connectors retain
+their shell state across calls, and ephemeral connectors are reopened for every
+call. Playbook steps share their connection. Calls are executed sequentially on
+the server. Connector PTY output combines stdout and stderr into `stdout`.
+Interactive authentication and remote host-key confirmation are unavailable in
+MCP mode. Connector sessions still require a POSIX PTY.
+
+High-severity commands and playbooks are omitted unless the server is started with
+`--allow-high`. Use a trusted configuration. Tools run with Commandbook's operating
+system permissions, and `bare` or `escape: false` placeholders allow raw shell syntax.
+
 ## Configuration
 
 A minimal YAML configuration:

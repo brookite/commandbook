@@ -11,7 +11,8 @@ import select
 import shutil
 import signal
 import sys
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 
 from commandbook.connectors.detector import hinted_or_docker_shell, shell_from_probe
 from commandbook.connectors.models import (
@@ -31,9 +32,16 @@ except ImportError:  # pragma: no cover - exercised on unsupported platforms
 class PtySession:
     """One interactive shell process owned by a connector."""
 
-    def __init__(self, connector: ResolvedConnector, *, interactive: bool = True) -> None:
+    def __init__(
+        self,
+        connector: ResolvedConnector,
+        *,
+        interactive: bool = True,
+        output: Callable[[bytes], None] | None = None,
+    ) -> None:
         self.connector = connector
         self._interactive = interactive
+        self._output = output
         self.shell: DetectedShell | None = None
         self._child: object | None = None
 
@@ -94,8 +102,11 @@ class PtySession:
             matched = child.expect(patterns, timeout=30)  # type: ignore[union-attr]
             before = child.before or ""  # type: ignore[union-attr]
             if before:
-                sys.stdout.write(before)
-                sys.stdout.flush()
+                if self._output is not None:
+                    self._output(before.encode("utf-8"))
+                else:
+                    sys.stdout.write(before)
+                    sys.stdout.flush()
             if matched == 0:
                 if not self._interactive:
                     raise ConnectorError("Remote host key requires interactive confirmation")
@@ -133,25 +144,35 @@ class PtySession:
                 return powershell
         raise ConnectorError(f"Unsupported connector shell: {values[-1].strip() or 'unknown'}")
 
-    def run(self, command: str, *, cwd: str | None = None) -> int:
+    def run(self, command: str, *, cwd: str | None = None, timeout: float | None = None) -> int:
         shell = self.start()
         child = self._child
         assert child is not None
         marker = f"__CB_DONE_{secrets.token_hex(16)}__"
         framed = _frame_command(shell, command, cwd, marker)
         child.sendline(framed)  # type: ignore[union-attr]
-        return self._bridge_until_marker(marker)
+        return self._bridge_until_marker(marker, timeout=timeout)
 
-    def _bridge_until_marker(self, marker: str) -> int:
+    def _bridge_until_marker(self, marker: str, *, timeout: float | None = None) -> int:
         child = self._child
         assert child is not None
         child_fd = child.child_fd  # type: ignore[union-attr]
         marker_re = re.compile(rb"(?:\r?\n)" + re.escape(marker.encode()) + rb":(-?\d+)\r?\n")
         pending = bytearray()
-        stdin_fd = sys.stdin.fileno() if sys.stdin.isatty() else None
-        stdout_fd = sys.stdout.fileno()
+        stdin_fd = sys.stdin.fileno() if self._output is None and sys.stdin.isatty() else None
+        if self._output is None:
+            stdout_fd = sys.stdout.fileno()
+
+            def output(data: bytes, /) -> None:
+                _write_bytes(stdout_fd, data)
+        else:
+            output = self._output
+        deadline = time.monotonic() + timeout if timeout is not None else None
         with _raw_terminal(stdin_fd), _forward_window_size(child, stdin_fd):
             while True:
+                if deadline is not None and time.monotonic() >= deadline:
+                    output(bytes(pending))
+                    raise ConnectorError(f"Command timed out after {timeout}s")
                 watched = [child_fd]
                 if stdin_fd is not None:
                     watched.append(stdin_fd)
@@ -162,25 +183,25 @@ class PtySession:
                         os.write(child_fd, data)
                 if child_fd not in readable:
                     if not child.isalive():  # type: ignore[union-attr]
-                        _write_bytes(stdout_fd, pending)
+                        output(bytes(pending))
                         raise ConnectorError("Connector closed before the command completed")
                     continue
                 try:
                     data = os.read(child_fd, 4096)
                 except OSError as exc:
-                    _write_bytes(stdout_fd, pending)
+                    output(bytes(pending))
                     raise ConnectorError("Connector PTY closed unexpectedly") from exc
                 if not data:
-                    _write_bytes(stdout_fd, pending)
+                    output(bytes(pending))
                     raise ConnectorError("Connector closed before the command completed")
                 pending.extend(data)
                 match = marker_re.search(pending)
                 if match is not None:
-                    _write_bytes(stdout_fd, pending[: match.start()])
+                    output(bytes(pending[: match.start()]))
                     return int(match.group(1))
                 if len(pending) > 2048:
                     flush_size = len(pending) - 512
-                    _write_bytes(stdout_fd, pending[:flush_size])
+                    output(bytes(pending[:flush_size]))
                     del pending[:flush_size]
 
     def close(self) -> None:
